@@ -1,0 +1,211 @@
+{
+  "entities": {
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Authenticated player profile and private chess match record.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown across chess tables."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional avatar URL from Google profile."
+        },
+        "wins": {
+          "type": "integer",
+          "description": "Total completed wins."
+        },
+        "losses": {
+          "type": "integer",
+          "description": "Total completed losses."
+        },
+        "draws": {
+          "type": "integer",
+          "description": "Total completed draws."
+        },
+        "rating": {
+          "type": "integer",
+          "description": "Club ELO rating starting at 1200."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": ["userId", "displayName", "wins", "losses", "draws", "rating", "createdAt", "updatedAt"]
+    },
+    "ChessGame": {
+      "title": "ChessGame",
+      "description": "Real-time multiplayer chess match room synchronized via Firestore.",
+      "type": "object",
+      "properties": {
+        "roomCode": {
+          "type": "string",
+          "description": "6-character uppercase room code matching the document ID."
+        },
+        "creatorId": {
+          "type": "string",
+          "description": "UID of the player who created the table."
+        },
+        "whiteId": {
+          "type": "string",
+          "description": "UID of the player playing White, or empty string if seat is open."
+        },
+        "blackId": {
+          "type": "string",
+          "description": "UID of the player playing Black, or empty string if seat is open."
+        },
+        "whiteName": {
+          "type": "string",
+          "description": "Display name of the White player."
+        },
+        "blackName": {
+          "type": "string",
+          "description": "Display name of the Black player."
+        },
+        "participantIds": {
+          "type": "array",
+          "description": "Bounded list (1 to 2) of player UIDs participating in the match."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["PUBLIC_WAITING", "PRIVATE_WAITING", "PRIVATE_ACTIVE", "FINISHED"],
+          "description": "Lobby visibility and match lifecycle state used for query enforcement."
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "WAITING",
+            "ACTIVE",
+            "CHECKMATE",
+            "STALEMATE",
+            "DRAW_AGREED",
+            "DRAW_FIFTY",
+            "DRAW_REPETITION",
+            "DRAW_INSUFFICIENT",
+            "RESIGNED",
+            "TIMEOUT",
+            "ABANDONED"
+          ],
+          "description": "Current status or terminal outcome of the chess match."
+        },
+        "fen": {
+          "type": "string",
+          "description": "Full Forsyth-Edwards Notation string representing the current board position."
+        },
+        "turn": {
+          "type": "string",
+          "enum": ["W", "B"],
+          "description": "Side to move: W for White, B for Black."
+        },
+        "moveCount": {
+          "type": "integer",
+          "description": "Number of half-moves (plies) played in this game."
+        },
+        "movesSan": {
+          "type": "array",
+          "description": "Bounded list of standard algebraic notation moves played so far."
+        },
+        "lastMoveUci": {
+          "type": "string",
+          "description": "Last move in UCI coordinate notation (e.g., e2e4 or e7e8q)."
+        },
+        "inCheck": {
+          "type": "boolean",
+          "description": "True when the side to move is currently in check."
+        },
+        "winnerId": {
+          "type": "string",
+          "description": "Empty while active, winning player UID, or DRAW."
+        },
+        "drawOfferBy": {
+          "type": "string",
+          "description": "UID of player offering a draw, or empty string if none pending."
+        },
+        "timeControlSeconds": {
+          "type": "integer",
+          "description": "Initial clock time per side in seconds (0 means untimed)."
+        },
+        "incrementSeconds": {
+          "type": "integer",
+          "description": "Per-move increment in seconds."
+        },
+        "whiteTimeMs": {
+          "type": "integer",
+          "description": "Remaining White clock time in milliseconds."
+        },
+        "blackTimeMs": {
+          "type": "integer",
+          "description": "Remaining Black clock time in milliseconds."
+        },
+        "lastMoveAtMs": {
+          "type": "integer",
+          "description": "Epoch milliseconds when the last move or match start occurred."
+        },
+        "rematchGameId": {
+          "type": "string",
+          "description": "Optional room code of a linked rematch table."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on update."
+        }
+      },
+      "required": [
+        "roomCode",
+        "creatorId",
+        "whiteId",
+        "blackId",
+        "whiteName",
+        "blackName",
+        "participantIds",
+        "visibility",
+        "status",
+        "fen",
+        "turn",
+        "moveCount",
+        "movesSan",
+        "lastMoveUci",
+        "inCheck",
+        "winnerId",
+        "drawOfferBy",
+        "timeControlSeconds",
+        "incrementSeconds",
+        "whiteTimeMs",
+        "blackTimeMs",
+        "lastMoveAtMs",
+        "rematchGameId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "Owner-isolated player profile and chess record."
+    },
+    "/games/{gameId}": {
+      "schema": { "$ref": "#/entities/ChessGame" },
+      "description": "Multiplayer chess match rooms keyed by 6-character uppercase room code."
+    }
+  }
+}

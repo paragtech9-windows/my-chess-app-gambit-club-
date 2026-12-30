@@ -1,0 +1,6 @@
+{
+  "name": "Gambit Club",
+  "description": "Real-time multiplayer chess with room codes, clocks, move history, and live match syncing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

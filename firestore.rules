@@ -1,0 +1,214 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidRoomCode(code) {
+      return code is string && code.size() == 6 && code.matches('^[A-Z0-9]{6}$');
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isTerminalStatus(s) {
+      return s in [
+        'CHECKMATE', 'STALEMATE', 'DRAW_AGREED', 'DRAW_FIFTY',
+        'DRAW_REPETITION', 'DRAW_INSUFFICIENT', 'RESIGNED', 'TIMEOUT', 'ABANDONED'
+      ];
+    }
+
+    function isValidPlayerProfile(d) {
+      return d.userId is string && d.userId.size() <= 128 &&
+             d.displayName is string && d.displayName.size() >= 1 && d.displayName.size() <= 40 &&
+             (!('photoUrl' in d) || (d.photoUrl is string && d.photoUrl.size() <= 500)) &&
+             d.wins is int && d.wins >= 0 &&
+             d.losses is int && d.losses >= 0 &&
+             d.draws is int && d.draws >= 0 &&
+             d.rating is int && d.rating >= 100 && d.rating <= 4000 &&
+             d.createdAt is timestamp && d.createdAt <= request.time &&
+             d.updatedAt is timestamp && d.updatedAt <= request.time;
+    }
+
+    function isValidGame(d) {
+      return isValidRoomCode(d.roomCode) &&
+             d.creatorId is string && d.creatorId.size() <= 128 &&
+             d.whiteId is string && d.whiteId.size() <= 128 &&
+             d.blackId is string && d.blackId.size() <= 128 &&
+             d.whiteName is string && d.whiteName.size() <= 40 &&
+             d.blackName is string && d.blackName.size() <= 40 &&
+             d.participantIds is list && d.participantIds.size() >= 1 && d.participantIds.size() <= 2 &&
+             d.visibility in ['PUBLIC_WAITING', 'PRIVATE_WAITING', 'PRIVATE_ACTIVE', 'FINISHED'] &&
+             d.status in ['WAITING', 'ACTIVE', 'CHECKMATE', 'STALEMATE', 'DRAW_AGREED', 'DRAW_FIFTY', 'DRAW_REPETITION', 'DRAW_INSUFFICIENT', 'RESIGNED', 'TIMEOUT', 'ABANDONED'] &&
+             d.fen is string && d.fen.size() <= 120 &&
+             d.turn in ['W', 'B'] &&
+             d.moveCount is int && d.moveCount >= 0 && d.moveCount <= 1000 &&
+             d.movesSan is list && d.movesSan.size() <= 500 &&
+             d.lastMoveUci is string && d.lastMoveUci.size() <= 10 &&
+             d.inCheck is bool &&
+             d.winnerId is string && d.winnerId.size() <= 128 &&
+             d.drawOfferBy is string && d.drawOfferBy.size() <= 128 &&
+             d.timeControlSeconds is int && d.timeControlSeconds >= 0 && d.timeControlSeconds <= 3600 &&
+             d.incrementSeconds is int && d.incrementSeconds >= 0 && d.incrementSeconds <= 60 &&
+             d.whiteTimeMs is int && d.whiteTimeMs >= 0 && d.whiteTimeMs <= 86400000 &&
+             d.blackTimeMs is int && d.blackTimeMs >= 0 && d.blackTimeMs <= 86400000 &&
+             d.lastMoveAtMs is int && d.lastMoveAtMs >= 0 &&
+             d.rematchGameId is string && d.rematchGameId.size() <= 20 &&
+             d.createdAt is timestamp && d.createdAt <= request.time &&
+             d.updatedAt is timestamp && d.updatedAt <= request.time;
+    }
+
+    function isValidGameUpdate() {
+      let prev = resource.data;
+      let next = request.resource.data;
+      let uid = request.auth.uid;
+      return isValidGame(next) &&
+             next.roomCode == prev.roomCode &&
+             next.creatorId == prev.creatorId &&
+             next.timeControlSeconds == prev.timeControlSeconds &&
+             next.incrementSeconds == prev.incrementSeconds &&
+             next.createdAt == prev.createdAt &&
+             (
+               // Action 1: Join waiting room
+               (prev.status == 'WAITING' &&
+                prev.participantIds.size() == 1 &&
+                !(uid in prev.participantIds) &&
+                next.status == 'ACTIVE' &&
+                next.visibility == 'PRIVATE_ACTIVE' &&
+                next.participantIds.size() == 2 &&
+                (prev.creatorId in next.participantIds) &&
+                (uid in next.participantIds) &&
+                ((prev.whiteId == '' && next.whiteId == uid && next.blackId == prev.blackId) ||
+                 (prev.blackId == '' && next.blackId == uid && next.whiteId == prev.whiteId)) &&
+                next.diff(prev).affectedKeys().hasOnly([
+                  'whiteId', 'blackId', 'whiteName', 'blackName',
+                  'participantIds', 'status', 'visibility', 'lastMoveAtMs', 'updatedAt'
+                ])) ||
+               // Action 2: Make move on active game (strict turn order)
+               (prev.status == 'ACTIVE' &&
+                next.moveCount == prev.moveCount + 1 &&
+                ((prev.turn == 'W' && uid == prev.whiteId && next.turn == 'B') ||
+                 (prev.turn == 'B' && uid == prev.blackId && next.turn == 'W')) &&
+                next.movesSan.size() == prev.movesSan.size() + 1 &&
+                next.drawOfferBy == '' &&
+                ((next.status == 'ACTIVE' && next.visibility == 'PRIVATE_ACTIVE' && next.winnerId == '') ||
+                 (isTerminalStatus(next.status) && next.visibility == 'FINISHED' && next.winnerId != '')) &&
+                next.diff(prev).affectedKeys().hasOnly([
+                  'fen', 'turn', 'moveCount', 'movesSan', 'lastMoveUci', 'inCheck',
+                  'status', 'visibility', 'winnerId', 'drawOfferBy',
+                  'whiteTimeMs', 'blackTimeMs', 'lastMoveAtMs', 'updatedAt'
+                ])) ||
+               // Action 3: Resign on active game
+               (prev.status == 'ACTIVE' &&
+                (uid in prev.participantIds) &&
+                next.status == 'RESIGNED' &&
+                next.visibility == 'FINISHED' &&
+                next.winnerId == (uid == prev.whiteId ? prev.blackId : prev.whiteId) &&
+                next.diff(prev).affectedKeys().hasOnly([
+                  'status', 'visibility', 'winnerId', 'drawOfferBy', 'updatedAt'
+                ])) ||
+               // Action 4: Claim timeout on active timed game
+               (prev.status == 'ACTIVE' &&
+                prev.timeControlSeconds > 0 &&
+                (uid in prev.participantIds) &&
+                next.status == 'TIMEOUT' &&
+                next.visibility == 'FINISHED' &&
+                next.winnerId == uid &&
+                ((prev.turn == 'W' && uid == prev.blackId && next.whiteTimeMs == 0) ||
+                 (prev.turn == 'B' && uid == prev.whiteId && next.blackTimeMs == 0)) &&
+                next.diff(prev).affectedKeys().hasOnly([
+                  'status', 'visibility', 'winnerId', 'whiteTimeMs', 'blackTimeMs', 'drawOfferBy', 'updatedAt'
+                ])) ||
+               // Action 5: Offer / decline / accept draw
+               (prev.status == 'ACTIVE' &&
+                (uid in prev.participantIds) &&
+                next.diff(prev).affectedKeys().hasOnly([
+                  'drawOfferBy', 'status', 'visibility', 'winnerId', 'updatedAt'
+                ]) &&
+                ((next.status == 'ACTIVE' && next.visibility == 'PRIVATE_ACTIVE' && next.winnerId == '' &&
+                  ((prev.drawOfferBy == '' && next.drawOfferBy == uid) || (prev.drawOfferBy != '' && next.drawOfferBy == ''))) ||
+                 (next.status == 'DRAW_AGREED' && next.visibility == 'FINISHED' && next.winnerId == 'DRAW' &&
+                  next.drawOfferBy == '' && prev.drawOfferBy != '' && prev.drawOfferBy != uid))) ||
+               // Action 6: Link rematch room code on terminal game
+               (isTerminalStatus(prev.status) &&
+                (uid in prev.participantIds) &&
+                prev.rematchGameId == '' &&
+                isValidRoomCode(next.rematchGameId) &&
+                next.diff(prev).affectedKeys().hasOnly(['rematchGameId', 'updatedAt']))
+             );
+    }
+
+    // User profile collection (strictly owner-isolated)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       request.resource.data.userId == request.auth.uid &&
+                       request.resource.data.keys().hasAll(['userId', 'displayName', 'wins', 'losses', 'draws', 'rating', 'createdAt', 'updatedAt']) &&
+                       request.resource.data.keys().hasOnly(['userId', 'displayName', 'photoUrl', 'wins', 'losses', 'draws', 'rating', 'createdAt', 'updatedAt']) &&
+                       isValidPlayerProfile(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidPlayerProfile(request.resource.data) &&
+                       request.resource.data.userId == resource.data.userId &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+                         'displayName', 'photoUrl', 'wins', 'losses', 'draws', 'rating', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    // Multiplayer chess match rooms
+    match /games/{gameId} {
+      allow get: if isSignedIn() &&
+                    isValidId(gameId) &&
+                    (resource.data.status == 'WAITING' || request.auth.uid in resource.data.participantIds);
+
+      // Enforces query alignment: clients list either their own games (arrayContains participantIds)
+      // or open lobby tables (whereEqualTo visibility == 'PUBLIC_WAITING').
+      allow list: if isSignedIn() &&
+                     (request.auth.uid in resource.data.participantIds ||
+                      resource.data.visibility == 'PUBLIC_WAITING');
+
+      allow create: if isSignedIn() &&
+                       isValidRoomCode(gameId) &&
+                       isValidGame(request.resource.data) &&
+                       request.resource.data.roomCode == gameId &&
+                       request.resource.data.creatorId == request.auth.uid &&
+                       request.resource.data.status == 'WAITING' &&
+                       request.resource.data.visibility in ['PUBLIC_WAITING', 'PRIVATE_WAITING'] &&
+                       request.resource.data.participantIds.size() == 1 &&
+                       request.resource.data.participantIds[0] == request.auth.uid &&
+                       request.resource.data.moveCount == 0 &&
+                       request.resource.data.movesSan.size() == 0 &&
+                       request.resource.data.lastMoveUci == '' &&
+                       request.resource.data.winnerId == '' &&
+                       request.resource.data.drawOfferBy == '' &&
+                       request.resource.data.rematchGameId == '' &&
+                       ((request.resource.data.whiteId == request.auth.uid && request.resource.data.blackId == '') ||
+                        (request.resource.data.blackId == request.auth.uid && request.resource.data.whiteId == '')) &&
+                       request.resource.data.keys().size() == 25;
+
+      allow update: if isSignedIn() && isValidId(gameId) && isValidGameUpdate();
+
+      allow delete: if isSignedIn() &&
+                       isValidId(gameId) &&
+                       resource.data.creatorId == request.auth.uid &&
+                       resource.data.status == 'WAITING';
+    }
+  }
+}
